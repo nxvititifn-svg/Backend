@@ -1,12 +1,16 @@
 const express = require("express");
+const { adminOnly } = require("../middleware/authMiddleware");
+const { validateLevelAge } = require("../models/User");
 
 /**
  * ქმნის სტანდარტულ CRUD როუტერს ნებისმიერი Mongoose მოდელისთვის.
  * @param {import("mongoose").Model} Model
  * @param {string} resourceName - ქართული სახელწოდება პასუხებისთვის
+ * @param {{ writeAdminOnly?: boolean }} options
  */
-function createCrudRouter(Model, resourceName) {
+function createCrudRouter(Model, resourceName, options = {}) {
   const router = express.Router();
+  const writeMiddleware = options.writeAdminOnly ? [adminOnly] : [];
 
   const handleError = (res, err) => {
     if (err.name === "ValidationError" || err.name === "CastError") {
@@ -53,8 +57,14 @@ function createCrudRouter(Model, resourceName) {
   });
 
   // POST - ახალი ჩანაწერის დამატება
-  router.post("/", async (req, res) => {
+  router.post("/", ...writeMiddleware, async (req, res) => {
     try {
+      if (Model.modelName === "User") {
+        const levelAgeError = validateLevelAge(req.body.level || "junior", req.body.age);
+        if (levelAgeError) {
+          return res.status(400).json({ success: false, message: levelAgeError });
+        }
+      }
       const created = await Model.create(req.body);
       res.status(201).json({
         success: true,
@@ -69,6 +79,22 @@ function createCrudRouter(Model, resourceName) {
   // PUT / PATCH - განახლება ID-ით
   const updateHandler = async (req, res) => {
     try {
+      if (Model.modelName === "User") {
+        const existing = await Model.findById(req.params.id);
+        if (!existing) {
+          return res.status(404).json({
+            success: false,
+            message: `${resourceName} ვერ მოიძებნა`,
+          });
+        }
+        const effectiveLevel = req.body.level ?? existing.level ?? "junior";
+        const effectiveAge = req.body.age !== undefined ? req.body.age : existing.age;
+        const levelAgeError = validateLevelAge(effectiveLevel, effectiveAge);
+        if (levelAgeError) {
+          return res.status(400).json({ success: false, message: levelAgeError });
+        }
+      }
+
       const updated = await Model.findByIdAndUpdate(req.params.id, req.body, {
         new: true,
         runValidators: true,
@@ -89,11 +115,11 @@ function createCrudRouter(Model, resourceName) {
     }
   };
 
-  router.put("/:id", updateHandler);
-  router.patch("/:id", updateHandler);
+  router.put("/:id", ...writeMiddleware, updateHandler);
+  router.patch("/:id", ...writeMiddleware, updateHandler);
 
   // DELETE - წაშლა ID-ით
-  router.delete("/:id", async (req, res) => {
+  router.delete("/:id", ...writeMiddleware, async (req, res) => {
     try {
       const deleted = await Model.findByIdAndDelete(req.params.id);
       if (!deleted) {

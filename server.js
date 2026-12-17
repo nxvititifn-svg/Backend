@@ -7,6 +7,9 @@ const User = require("./models/User");
 const Project = require("./models/Project");
 const Skill = require("./models/Skill");
 const createCrudRouter = require("./routes/crudRoutes");
+const authRoutes = require("./routes/authRoutes");
+const authMiddleware = require("./middleware/authMiddleware");
+const { ADMIN_EMAIL } = require("./middleware/authMiddleware");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -16,15 +19,42 @@ app.use(cors());
 app.use(express.json());
 
 // ================================
-// GET /api/users - React ფრონტენდისთვის
+// საჯარო ავტორიზაციის მარშრუტები (Register / Login)
 // ================================
-app.get("/api/users", async (req, res) => {
+app.use("/api/auth", authRoutes);
+app.use("/auth", authRoutes);
+
+// ================================
+// დაცული მარშრუტები (JWT საჭიროა)
+// ================================
+app.get("/api/users", authMiddleware, async (req, res) => {
   try {
     const users = await User.find();
+    const canSeeAll = req.user?.rank === "admin" || req.user?.rank === "viewer";
+
+    const visibleUsers = canSeeAll
+      ? users
+      : users.map((u) => {
+          const obj = u.toJSON();
+          if (String(obj._id) === String(req.user.id)) {
+            return obj;
+          }
+          return {
+            _id: obj._id,
+            name: obj.name,
+            role: obj.role,
+            level: obj.level,
+            rank: obj.rank || "user",
+            skills: obj.skills,
+            createdAt: obj.createdAt,
+            isPrivate: true,
+          };
+        });
+
     res.status(200).json({
       success: true,
-      count: users.length,
-      data: users,
+      count: visibleUsers.length,
+      data: visibleUsers,
     });
   } catch (err) {
     res.status(500).json({
@@ -35,12 +65,9 @@ app.get("/api/users", async (req, res) => {
   }
 });
 
-// ================================
-// 3 რესურსის CRUD მარშრუტები (MongoDB)
-// ================================
-app.use("/users", createCrudRouter(User, "მომხმარებელი"));
-app.use("/projects", createCrudRouter(Project, "პროექტი"));
-app.use("/skills", createCrudRouter(Skill, "უნარი"));
+app.use("/users", authMiddleware, createCrudRouter(User, "მომხმარებელი", { writeAdminOnly: true }));
+app.use("/projects", authMiddleware, createCrudRouter(Project, "პროექტი", { writeAdminOnly: true }));
+app.use("/skills", authMiddleware, createCrudRouter(Skill, "უნარი", { writeAdminOnly: true }));
 
 // 404 - Route ვერ მოიძებნა
 app.use((req, res) => {
@@ -55,19 +82,19 @@ app.use((req, res) => {
 // ================================
 mongoose
   .connect(process.env.MONGO_URI)
-  .then(() => {
+  .then(async () => {
     console.log("✅ MongoDB-თან კავშირი წარმატებულია!");
+    await User.updateOne({ email: ADMIN_EMAIL }, { $set: { rank: "admin" } });
     app.listen(PORT, () => {
       console.log(`✅ სერვერი გაეშვა: http://localhost:${PORT}`);
-      console.log(`\n📌 მომხმარებლების მარშრუტები:`);
-      console.log(`   GET/POST       http://localhost:${PORT}/users`);
-      console.log(`   GET/PUT/PATCH/DELETE http://localhost:${PORT}/users/:id`);
-      console.log(`\n📌 პროექტების მარშრუტები:`);
-      console.log(`   GET/POST       http://localhost:${PORT}/projects`);
-      console.log(`   GET/PUT/PATCH/DELETE http://localhost:${PORT}/projects/:id`);
-      console.log(`\n📌 უნარების მარშრუტები:`);
-      console.log(`   GET/POST       http://localhost:${PORT}/skills`);
-      console.log(`   GET/PUT/PATCH/DELETE http://localhost:${PORT}/skills/:id`);
+      console.log(`\n🔐 ავტორიზაციის მარშრუტები (საჯარო):`);
+      console.log(`   POST http://localhost:${PORT}/api/auth/register`);
+      console.log(`   POST http://localhost:${PORT}/api/auth/login`);
+      console.log(`\n📌 დაცული მარშრუტები (Authorization: Bearer <token>):`);
+      console.log(`   GET  http://localhost:${PORT}/api/users`);
+      console.log(`   CRUD http://localhost:${PORT}/users`);
+      console.log(`   CRUD http://localhost:${PORT}/projects`);
+      console.log(`   CRUD http://localhost:${PORT}/skills`);
     });
   })
   .catch((err) => {
