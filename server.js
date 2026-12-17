@@ -1,5 +1,6 @@
 require("dotenv").config();
 const express = require("express");
+const cors = require("cors");
 const mongoose = require("mongoose");
 
 const User = require("./models/User");
@@ -10,8 +11,29 @@ const createCrudRouter = require("./routes/crudRoutes");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// JSON body-ს წასაკითხად
+// CORS-ის და JSON body-ს მხარდაჭერა
+app.use(cors());
 app.use(express.json());
+
+// ================================
+// GET /api/users - React ფრონტენდისთვის
+// ================================
+app.get("/api/users", async (req, res) => {
+  try {
+    const users = await User.find();
+    res.status(200).json({
+      success: true,
+      count: users.length,
+      data: users,
+    });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      message: "მომხმარებლების წამოღება ვერ მოხერხდა",
+      error: err.message,
+    });
+  }
+});
 
 // ================================
 // 3 რესურსის CRUD მარშრუტები (MongoDB)
